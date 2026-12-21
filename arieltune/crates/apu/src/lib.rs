@@ -24,6 +24,7 @@
 //! the SMU). The TUI only edits config + (re)starts the systemd unit; the single
 //! `arieltune-gpu.service` daemon is the ONLY SMU clock writer.
 
+mod bootcmd;
 mod cores;
 mod cpu;
 mod cu;
@@ -64,7 +65,17 @@ pub fn screen() -> ApuScreen {
 /// Root-only by policy: arieltune talks to the hardware via the SMN aperture
 /// and the 0600 root-owned amdgpu debugfs nodes, and a non-root run only
 /// produces confusing EACCES / `[??]` detection rows. Refuse up front.
+/// The one exception: `cmdline status` and the `cmdline apply` preview only read
+/// /proc/cmdline and the bootloader defaults file (world-readable, no hardware).
 pub fn run_cli(cmd: Cmd) -> anyhow::Result<()> {
-    ariel_hal::require_root()?;
+    let read_only_cmdline = matches!(
+        &cmd,
+        Cmd::Cmdline {
+            action: cli::CmdlineCmd::Status { .. } | cli::CmdlineCmd::Apply { write: false, .. }
+        }
+    );
+    if !read_only_cmdline {
+        ariel_hal::require_root()?;
+    }
     cli::run(cmd)
 }

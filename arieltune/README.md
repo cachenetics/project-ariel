@@ -86,6 +86,18 @@ The end-to-end flow from a fresh CachyOS BC-250 to a fully unlocked board:
    to GRUB, but a fresh install can also come with Limine instead - if you are
    not sure which you have, `test -f /etc/default/grub && echo grub || echo limine`.
 
+   **Or let arieltune merge it** (GRUB, Limine, or Alpine's extlinux): it keeps
+   your existing flags, replaces same-key ones, backs the file up and
+   regenerates the bootloader config.
+
+   ```sh
+   arieltune apu cmdline apply                                  # preview
+   sudo arieltune apu cmdline apply --write [--mitigations-off]  # apply
+   arieltune apu cmdline status                                 # after reboot
+   ```
+
+   Or by hand:
+
    **GRUB:**
 
    ```sh
@@ -127,6 +139,36 @@ The end-to-end flow from a fresh CachyOS BC-250 to a fully unlocked board:
 
 The build installs the kernel, arms `/etc/modprobe.d/aputune-40cu.conf`, and
 regenerates the initramfs for you.
+
+### Alpine Linux (OpenRC)
+
+Alpine is supported as a host: the boot units are written as OpenRC services,
+and `doas` works wherever this guide says `sudo`. The patched module is built
+against Alpine's stock `linux-lts` instead of a CachyOS kernel:
+
+```sh
+S=crates/apu/alpine-patch-script/bc250-enable-40cu-alpine.sh
+doas arieltune apu cmdline apply --write   # fleet kernel command line
+doas sh $S build                           # patch + build + install amdgpu; writable fan control (nct6687)
+doas sh $S install-hook                    # rebuild both automatically on kernel upgrades
+doas sh $S enable                          # 40-CU mode; regenerates the initramfs and REBOOTS
+```
+
+After the reboot:
+
+```sh
+doas arieltune apu doctor                  # 40/40 CUs; a partial patch count is expected on Alpine
+doas arieltune apu gpu governor-on         # GPU power mode: idles at 350 MHz instead of ~1500
+doas arieltune apu cu test --localize      # known-answer test on every CU (needs umr, see below)
+```
+
+Always run the CU test once after enabling: a bad CU gives silently wrong math, not an
+error. `umr` is not packaged on Alpine; the error `cu test` prints without it lists the
+build packages, cmake flags and the small musl change it needs.
+The `install-hook` step installs an apk commit hook that rebuilds both modules
+for every newly installed kernel, so an `apk upgrade` does not fall back to the
+stock 24-CU driver. The ACPI 8-core override (`cores`) still needs mkinitcpio and is
+CachyOS/Arch-only for now.
 
 ## What gets unlocked
 
