@@ -49,7 +49,11 @@ pub(crate) fn umr_bin() -> Result<&'static str> {
          which arieltune also searches: `git clone \
          https://gitlab.freedesktop.org/tomstdenis/umr /opt/umr && cd /opt/umr && \
          cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build` \
-         (binary at /opt/umr/build/src/app/umr)"
+         (binary at /opt/umr/build/src/app/umr). Alpine: not packaged; \
+         `doas apk add cmake ncurses-dev libdrm-dev libpciaccess-dev json-c-dev zlib-dev`, \
+         configure with `-DUMR_NO_GUI=ON -DUMR_NO_LLVM=ON -DUMR_NO_SERVER=ON`, and on musl \
+         wrap src/app/main.c's <execinfo.h> include and print_backtrace() body in \
+         `#ifdef __GLIBC__` (glibc-only backtrace)"
     )
 }
 

@@ -149,12 +149,22 @@ against Alpine's stock `linux-lts` instead of a CachyOS kernel:
 ```sh
 S=crates/apu/alpine-patch-script/bc250-enable-40cu-alpine.sh
 doas arieltune apu cmdline apply --write   # fleet kernel command line
-doas sh $S build                           # patch + build + install amdgpu (and nct6687)
-doas sh $S install-hook                    # rebuild automatically on kernel upgrades
+doas sh $S build                           # patch + build + install amdgpu; writable fan control (nct6687)
+doas sh $S install-hook                    # rebuild both automatically on kernel upgrades
 doas sh $S enable                          # 40-CU mode; regenerates the initramfs and REBOOTS
 ```
 
-After the reboot, check with `doas arieltune apu doctor` and `doas arieltune apu cu test --localize`.
+After the reboot:
+
+```sh
+doas arieltune apu doctor                  # 40/40 CUs; a partial patch count is expected on Alpine
+doas arieltune apu gpu governor-on         # GPU power mode: idles at 350 MHz instead of ~1500
+doas arieltune apu cu test --localize      # known-answer test on every CU (needs umr, see below)
+```
+
+Always run the CU test once after enabling: a bad CU gives silently wrong math, not an
+error. `umr` is not packaged on Alpine; the error `cu test` prints without it lists the
+build packages, cmake flags and the small musl change it needs.
 The `install-hook` step installs an apk commit hook that rebuilds both modules
 for every newly installed kernel, so an `apk upgrade` does not fall back to the
 stock 24-CU driver. The ACPI 8-core override (`cores`) still needs mkinitcpio and is

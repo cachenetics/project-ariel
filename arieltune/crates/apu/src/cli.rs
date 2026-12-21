@@ -1832,12 +1832,27 @@ fn cmd_doctor(json: bool, verify: bool) -> Result<()> {
     );
     match cfg.force_mhz {
         Some(m) => println!("  GPU mode: manual pin {m} MHz (wins at boot)"),
+        // The persisted default is "governor", but nothing enacts it until the
+        // boot unit exists: without one the GPU idles at the released ~1500 MHz.
+        None if !persist::gpu_unit_installed() => println!(
+            "  GPU mode: auto ({}) - NOT ACTIVE, no GPU boot unit: `arieltune apu gpu governor-on` \
+             (idles at 350 MHz; without it the GPU sits at ~1500 MHz)",
+            gpuctl::mode_name(cfg.auto_mode)
+        ),
         None => println!("  GPU mode: auto ({})", gpuctl::mode_name(cfg.auto_mode)),
     }
     if !rep.fully_patched() {
-        println!(
-            "\n  -> not fully liberated. `arieltune apu patches` for detail, `arieltune apu build` to apply."
-        );
+        if std::path::Path::new("/etc/alpine-release").exists() {
+            println!(
+                "\n  -> partial series: expected with the Alpine 6.18 module \
+                 (crates/apu/alpine-patch-script/bc250-enable-40cu-alpine.sh). \
+                 `arieltune apu patches` for detail."
+            );
+        } else {
+            println!(
+                "\n  -> not fully liberated. `arieltune apu patches` for detail, `arieltune apu build` to apply."
+            );
+        }
     }
     verify_gate(&rep)
 }

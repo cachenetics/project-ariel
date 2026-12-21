@@ -7,6 +7,7 @@
 #	 doas ./bc250-enable-40cu-alpine.sh disable # return to stock 24 CU and reboot
 #	 doas ./bc250-enable-40cu-alpine.sh status # show current CU state
 #	 doas ./bc250-enable-40cu-alpine.sh restore # restore original amdgpu module
+#	 doas ./bc250-enable-40cu-alpine.sh fan     # writable fan control (nct6687); build does this too
 
 set -e
 
@@ -394,6 +395,39 @@ build_nct6687() {
 	info "nct6687 installed for ${KVER}."
 }
 
+# First build on a box: bring up writable fan control the way arieltune does on
+# CachyOS. Build nct6687, hand it the EC (unload the read-only nct6683), and
+# only once it has bound persist the policy - which is also what makes the
+# kernel-upgrade hook keep rebuilding it. If it cannot bind, put nct6683 back
+# so the board keeps its read-only sensors. Running kernel only (a live load).
+# The EC registers as hwmon "nct6686" under either driver; writable = the
+# nct6687 module owns it (the same test arieltune uses).
+nct6687_bound() {
+	for _h in /sys/class/hwmon/*; do
+		[ "$(cat "$_h/name" 2>/dev/null)" = nct6686 ] || continue
+		[ "$(basename "$(readlink -f "$_h/device/driver/module" 2>/dev/null)")" = nct6687 ] && return 0
+	done
+	return 1
+}
+
+setup_fan_control() {
+	[ "$KVER" = "$(uname -r)" ] || return 0
+	nct_wanted && return 0
+	nct_installed || ( build_nct6687 ) || { warn "nct6687 build failed - fans stay on the EC curve."; return 0; }
+	depmod -a "$KVER" 2>/dev/null || true
+	modprobe -r nct6683 2>/dev/null || true
+	if modprobe nct6687 force=true 2>/dev/null && nct6687_bound; then
+		printf 'blacklist nct6683\noptions nct6687 force=true\n' > "$NCT_CONF"
+		mkdir -p /etc/modules-load.d
+		printf 'nct6687\n' > /etc/modules-load.d/bc250-nct6687.conf
+		info "Fan control: nct6687 bound (writable PWM), loaded at boot."
+	else
+		modprobe -r nct6687 2>/dev/null || true
+		modprobe nct6683 force=true 2>/dev/null || true
+		warn "nct6687 did not bind - kept the read-only nct6683 sensors (fans on the EC curve)."
+	fi
+}
+
 do_check() {
 	rc=0
 	if module_is_patched; then info "${KVER}: patched amdgpu installed."
@@ -439,6 +473,7 @@ do_build() {
 	patch_source
 	built="$(build_module)"
 	install_module "$built"
+	setup_fan_control
 	info "Build complete! Run: doas $0 enable"
 }
 
@@ -506,11 +541,12 @@ case "$action" in
 	check)  do_check ;;
 	ensure) do_ensure ;;
 	install-hook) do_install_hook ;;
+	fan) check_deps; setup_fan_control ;;
 	enable) do_enable ;;
 	disable) do_disable ;;
 	restore) do_restore ;;
 	status) do_status ;;
 	*)
-		echo "Usage: doas $0 {build|enable|disable|restore|status|check|ensure|install-hook}  (KVER=<ver> to target another installed kernel)"
+		echo "Usage: doas $0 {build|enable|disable|restore|status|check|ensure|install-hook|fan}  (KVER=<ver> to target another installed kernel)"
 		;;
 esac
