@@ -163,7 +163,7 @@ fn gather() -> Snapshot {
         od_sclk: od.map(|(s, _)| s),
         od_range: telemetry::od_vddc_range().unwrap_or((700, 1129)),
         cores: crate::cores::snapshot().ok(),
-        cores_unit: std::path::Path::new(crate::cores::UNIT_PATH).exists(),
+        cores_unit: crate::cores::unit_installed(),
     }
 }
 

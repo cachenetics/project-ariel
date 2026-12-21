@@ -127,6 +127,14 @@ pub enum Cmd {
         #[command(subcommand)]
         action: ProfileCmd,
     },
+    /// Kernel command line: check / merge the BC-250 fleet baseline into the bootloader config.
+    ///
+    /// The baseline (ppfeaturemask, ttm GTT size, IOMMU, bc250_* params, ...) is MERGED into the
+    /// existing line - same-key flags are replaced, all others kept. GRUB, Alpine extlinux, Limine.
+    Cmdline {
+        #[command(subcommand)]
+        action: CmdlineCmd,
+    },
     /// Preflight: is this a BC-250, what patches are live, is debugfs available, what persists at boot.
     ///
     /// Read-only. --json prints one machine-readable object; --verify exits non-zero unless this is a
@@ -139,6 +147,32 @@ pub enum Cmd {
         /// (the post-reboot / scripted check). Combines with --json.
         #[arg(long)]
         verify: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum CmdlineCmd {
+    /// Compare the running kernel and the bootloader config with the baseline. Read-only.
+    Status {
+        /// Also expect mitigations=off.
+        #[arg(long)]
+        mitigations_off: bool,
+        /// Bootloader to inspect when several configs exist.
+        #[arg(long, value_enum)]
+        bootloader: Option<crate::bootcmd::Bootloader>,
+    },
+    /// Merge the baseline into the bootloader config. Previews unless --write (backs up, edits,
+    /// regenerates). Root for --write; takes effect on the next reboot.
+    Apply {
+        /// Back up the config, write the merged line and regenerate the bootloader config.
+        #[arg(long)]
+        write: bool,
+        /// Also add mitigations=off (throughput choice for dedicated inference boxes; opt-in).
+        #[arg(long)]
+        mitigations_off: bool,
+        /// Bootloader to edit when several configs exist (GRUB is chosen automatically on UEFI).
+        #[arg(long, value_enum)]
+        bootloader: Option<crate::bootcmd::Bootloader>,
     },
 }
 
@@ -511,6 +545,17 @@ pub fn run(cmd: Cmd) -> Result<()> {
             run,
         } => cmd_liberate(pkgbuild, target, tier, run),
         Cmd::Profile { action } => cmd_profile(action),
+        Cmd::Cmdline { action } => match action {
+            CmdlineCmd::Status {
+                mitigations_off,
+                bootloader,
+            } => crate::bootcmd::status(mitigations_off, bootloader),
+            CmdlineCmd::Apply {
+                write,
+                mitigations_off,
+                bootloader,
+            } => crate::bootcmd::apply(write, mitigations_off, bootloader),
+        },
         Cmd::Doctor { json, verify } => cmd_doctor(json, verify),
     }
 }
@@ -615,7 +660,12 @@ fn cmd_cu(action: CuCmd) -> Result<()> {
         CuCmd::Enable => {
             cu::enable_persist()?;
             println!("persisted: {}", cu::MODPROBE_CONF);
-            println!("now run `mkinitcpio -P` (or your initramfs tool) and reboot.");
+            let initramfs_cmd = if std::fs::read_to_string("/etc/alpine-release").is_ok() {
+                "mkinitfs"
+            } else {
+                "mkinitcpio -P"
+            };
+            println!("now run `{}` and reboot.", initramfs_cmd);
             if !detect::report()
                 .rows
                 .iter()

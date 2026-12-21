@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Build and install arieltune -- the unified BC-250 tuning suite (WIKI|BIOS|APU|MEM).
 #
 #   ./install.sh                 build (release) + install to /usr/local/bin
@@ -10,8 +10,9 @@
 #   * `aputune` `memtune` `biostune` `wikitune`  compat symlinks -> arieltune
 #     (argv[0] dispatch keeps old commands + any systemd units that call them working)
 #
-# Needs: a Rust toolchain (cargo) to build, sudo to install.
-set -euo pipefail
+# Needs: a Rust toolchain (cargo) to build, sudo or doas to install.
+# POSIX sh (works with busybox ash on Alpine).
+set -eu
 cd "$(dirname "$0")"
 
 PREFIX="${PREFIX:-/usr/local}"
@@ -32,17 +33,29 @@ command -v cargo >/dev/null 2>&1 || {
   exit 1
 }
 
+# Root: run directly. Otherwise sudo, or doas (Alpine's default).
+if [ "$(id -u)" = 0 ]; then
+  SUDO=
+elif command -v sudo >/dev/null 2>&1; then
+  SUDO=sudo
+elif command -v doas >/dev/null 2>&1; then
+  SUDO=doas
+else
+  echo "error: need sudo or doas to install" >&2
+  exit 1
+fi
+
 echo ">> building release binary..."
 cargo build --release
 
-echo ">> installing $BIN (sudo)..."
-sudo install -d "$PREFIX/bin"
-sudo install -m755 target/release/arieltune "$BIN"
+echo ">> installing $BIN${SUDO:+ ($SUDO)}..."
+$SUDO install -d "$PREFIX/bin"
+$SUDO install -m755 target/release/arieltune "$BIN"
 
 echo ">> symlinks: at + compat (aputune/memtune/biostune/wikitune)"
-sudo ln -sf arieltune "$PREFIX/bin/at"
+$SUDO ln -sf arieltune "$PREFIX/bin/at"
 for name in aputune memtune biostune wikitune; do
-  sudo ln -sf arieltune "$PREFIX/bin/$name"
+  $SUDO ln -sf arieltune "$PREFIX/bin/$name"
 done
 
 echo ">> installed: $("$BIN" --version)"
@@ -53,7 +66,7 @@ if [ "$WITH_UNITS" = 1 ]; then
 fi
 if [ "$WITH_DRIVER" = 1 ]; then
   echo ">> building the BIOS smiflash DKMS driver (on-board)..."
-  sudo "$BIN" bios driver build || echo "   (driver build needs a BC-250 + kernel headers)"
+  $SUDO "$BIN" bios driver build || echo "   (driver build needs a BC-250 + kernel headers)"
 fi
 
 echo

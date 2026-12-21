@@ -1,0 +1,38 @@
+#!/bin/sh
+# bc250-amdgpu-hook - apk commit hook (installed by
+# `bc250-enable-40cu-alpine.sh install-hook` as
+# /etc/apk/commit_hooks.d/bc250-amdgpu.post-commit).
+#
+# A linux-<flavor> upgrade replaces the patched amdgpu.ko with the stock one:
+# the box would reboot to 24 CUs with every BC-250 feature gone. After each
+# apk commit, rebuild the patched module for any installed kernel that has a
+# stock amdgpu - before the reboot. Only when 40-CU mode is enabled.
+#
+# Never fails the apk transaction: on a rebuild failure it warns loudly and
+# the box boots the stock module (working, 24 CU) until fixed by hand.
+
+[ "$1" = "post-commit" ] || exit 0
+[ -f /etc/modprobe.d/bc250-40cu.conf ] || exit 0
+
+SCRIPT="/usr/local/share/bc250-40cu/alpine-patch-script/bc250-enable-40cu-alpine.sh"
+LOG="/var/log/bc250-amdgpu-rebuild.log"
+[ -x "$SCRIPT" ] || [ -f "$SCRIPT" ] || { echo "bc250: $SCRIPT missing - cannot rebuild amdgpu" >&2; exit 0; }
+
+for moddir in /lib/modules/*/; do
+	kver="$(basename "$moddir")"
+	# Only kernels that are actually installed: an upgrade leaves the old
+	# /lib/modules/<ver> behind when it holds unowned files (our backups,
+	# updates/nct6687.ko), but without the package's modules.order.
+	[ -f "${moddir}modules.order" ] || continue
+	KVER="$kver" sh "$SCRIPT" check >/dev/null 2>&1 && continue
+
+	echo "bc250: kernel ${kver} is missing the BC-250 modules - rebuilding (~5 min, log ${LOG})" >&2
+	{ echo "=== $(date) KVER=${kver}"; } >> "$LOG"
+	if BC250_NO_APK=1 KVER="$kver" sh "$SCRIPT" ensure </dev/null >> "$LOG" 2>&1; then
+		echo "bc250: BC-250 modules rebuilt for ${kver}." >&2
+	else
+		echo "bc250: *** REBUILD FAILED for ${kver} *** - it may boot the STOCK amdgpu (24 CU) / no fan control." >&2
+		echo "bc250: see ${LOG}; fix, then: doas env KVER=${kver} sh ${SCRIPT} ensure" >&2
+	fi
+done
+exit 0

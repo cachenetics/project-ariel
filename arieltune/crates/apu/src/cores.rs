@@ -35,7 +35,11 @@ use anyhow::{bail, Context, Result};
 use ariel_smu::ocq3::{CoreUnlock, OcQ3, CORE_MASK_FULL, CORE_MASK_STOCK};
 
 pub const UNIT_NAME: &str = "aputune-cores.service";
-pub const UNIT_PATH: &str = "/etc/systemd/system/aputune-cores.service";
+
+/// Boot unit installed? (systemd unit or OpenRC script, via persist.)
+pub fn unit_installed() -> bool {
+    crate::persist::unit_installed(UNIT_NAME)
+}
 pub const REBOOT_MODE_PATH: &str = "/sys/kernel/reboot/mode";
 pub const ACPI_OVERRIDE_DIR: &str = "/etc/initcpio/acpi_override";
 pub const ACPI_BACKUP_DIR: &str = "/etc/initcpio/acpi_override-backups";
@@ -283,7 +287,7 @@ pub fn status() -> Result<()> {
     println!("MCE entries in dmesg: {}", mce_count());
     println!(
         "boot unit: {}",
-        if Path::new(UNIT_PATH).exists() {
+        if unit_installed() {
             "installed"
         } else {
             "not installed"
@@ -330,9 +334,9 @@ pub fn apply(warm_reboot: bool, force_abnormal: bool) -> Result<()> {
             if warm_reboot {
                 set_warm_reboot();
                 println!("rebooting (warm)...");
-                let st = Command::new("systemctl").arg("reboot").status()?;
+                let st = crate::persist::reboot_cmd().status()?;
                 if !st.success() {
-                    bail!("systemctl reboot failed ({st})");
+                    bail!("reboot failed ({st})");
                 }
             } else {
                 println!("run 'aputune cores status' after reboot; state should be UNLOCKED");
@@ -373,41 +377,35 @@ pub fn boot() -> Result<()> {
     Ok(())
 }
 
-/// `aputune cores install` — write + enable the boot unit.
+/// systemd unit text for the cores boot path. On OpenRC, persist translates
+/// it (oneshot -> detached job, so it never holds up the boot).
+fn unit_text() -> String {
+    "[Unit]\n\
+     Description=BC-250 8-core unlock (SMU msg 0x98)\n\
+     After=multi-user.target\n\
+     ConditionPathExists=/sys/bus/pci/devices/0000:00:00.0/config\n\
+     \n\
+     [Service]\n\
+     Type=oneshot\n\
+     RemainAfterExit=yes\n\
+     ExecStart=/usr/local/bin/arieltune apu cores boot\n\
+     \n\
+     [Install]\n\
+     WantedBy=multi-user.target\n"
+        .to_string()
+}
+
+/// `aputune cores install` — write + enable the boot unit (systemd or OpenRC).
 pub fn install() -> Result<()> {
-    let unit = format!(
-        "[Unit]\n\
-         Description=BC-250 8-core unlock (SMU msg 0x98)\n\
-         After=multi-user.target\n\
-         ConditionPathExists=/sys/bus/pci/devices/0000:00:00.0/config\n\
-         \n\
-         [Service]\n\
-         Type=oneshot\n\
-         RemainAfterExit=yes\n\
-         ExecStart=/usr/local/bin/arieltune apu cores boot\n\
-         \n\
-         [Install]\n\
-         WantedBy=multi-user.target\n"
-    );
-    fs::write(UNIT_PATH, unit).context("write unit file")?;
-    for args in [&["daemon-reload"][..], &["enable", UNIT_NAME][..]] {
-        let st = Command::new("systemctl").args(args).status()?;
-        if !st.success() {
-            bail!("systemctl {} failed ({st})", args.join(" "));
-        }
-    }
-    println!("installed: {UNIT_PATH} (enabled)");
+    crate::persist::install_enable(UNIT_NAME, &unit_text()).context("install cores boot unit")?;
+    println!("installed: {UNIT_NAME} (enabled at boot)");
     println!("the unit NEVER reboots; after a cold boot it sets the mask, and the cores appear on your next reboot");
     Ok(())
 }
 
 /// `aputune cores uninstall`.
 pub fn uninstall() -> Result<()> {
-    let _ = Command::new("systemctl")
-        .args(["disable", "--now", UNIT_NAME])
-        .status();
-    let _ = fs::remove_file(UNIT_PATH);
-    let _ = Command::new("systemctl").arg("daemon-reload").status();
+    crate::persist::disable_remove(UNIT_NAME);
     println!("removed. cores stay unlocked until the next cold boot.");
     Ok(())
 }
